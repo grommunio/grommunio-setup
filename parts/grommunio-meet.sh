@@ -42,6 +42,13 @@ systemctl is-active --quiet jitsi-jicofo && systemctl stop jitsi-jicofo
 
 zypper install -y jitsi-jicofo jitsi-meet jitsi-meet-branding-grommunio jitsi-videobridge prosody >>"${LOGFILE}" 2>&1
 
+# Fix missing jvb.conf when jvb.conf.example exists
+if [ ! -e /etc/jitsi/videobridge/jvb.conf && -e /etc/jitsi/videobridge/jvb.conf.example ]; then
+	cp /etc/jitsi/videobridge/jvb.conf.example /etc/jitsi/videobridge/jvb.conf
+	chmod 0640 /etc/jitsi/videobridge/jvb.conf
+	chown jvb:jitsi /etc/jitsi/videobridge/jvb.conf
+fi
+
 mkdir -p /etc/prosody/conf.d
 cat > /etc/prosody/prosody.cfg.lua <<EOPROSODYMAIN
 admins = { }
@@ -286,8 +293,8 @@ org.jitsi.jicofo.SHORT_ID=55555
 org.jitsi.jicofo.ALWAYS_TRUST_MODE_ENABLED=true
 EOJICOFOSIP
 
-mkcredfile 0640 jitsi /etc/jitsi/videobridge/application.conf
-cat > /etc/jitsi/videobridge/application.conf <<EOVBAPPCONF
+mkcredfile 0640 jvb,jitsi /etc/jitsi/videobridge/jvb.conf
+cat > /etc/jitsi/videobridge/jvb.conf <<EOVBAPPCONF
 stats {
   # Enable broadcasting stats/presence in a MUC
   enabled = true

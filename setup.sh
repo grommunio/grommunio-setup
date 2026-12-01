@@ -854,7 +854,7 @@ harden_credential_files()
   hardenfile 0640 prosody "/etc/prosody/conf.d/${FQDN}.cfg.lua"
   # jicofo and jvb run with Group=jitsi; their own user groups are not active
   hardenfile 0640 jitsi /etc/jitsi/jicofo/jitsi-jicofo.conf
-  hardenfile 0640 jitsi /etc/jitsi/videobridge/application.conf
+  hardenfile 0640 jitsi /etc/jitsi/videobridge/jvb.conf
   hardenfile 0640 groarchive /etc/grommunio-archive/config-site.php \
                              /etc/grommunio-archive/grommunio-archive.conf \
                              /etc/grommunio-archive/grommunio-archive.key
