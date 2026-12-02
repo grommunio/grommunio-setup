@@ -42,13 +42,6 @@ systemctl is-active --quiet jitsi-jicofo && systemctl stop jitsi-jicofo
 
 zypper install -y jitsi-jicofo jitsi-meet jitsi-meet-branding-grommunio jitsi-videobridge prosody >>"${LOGFILE}" 2>&1
 
-# Fix missing jvb.conf when jvb.conf.example exists
-if [ ! -e /etc/jitsi/videobridge/jvb.conf && -e /etc/jitsi/videobridge/jvb.conf.example ]; then
-	cp /etc/jitsi/videobridge/jvb.conf.example /etc/jitsi/videobridge/jvb.conf
-	chmod 0640 /etc/jitsi/videobridge/jvb.conf
-	chown jvb:jitsi /etc/jitsi/videobridge/jvb.conf
-fi
-
 mkdir -p /etc/prosody/conf.d
 cat > /etc/prosody/prosody.cfg.lua <<EOPROSODYMAIN
 admins = { }
@@ -295,46 +288,49 @@ EOJICOFOSIP
 
 mkcredfile 0640 jvb,jitsi /etc/jitsi/videobridge/jvb.conf
 cat > /etc/jitsi/videobridge/jvb.conf <<EOVBAPPCONF
-stats {
-  # Enable broadcasting stats/presence in a MUC
-  enabled = true
-  transports = [
-    { type = "muc" }
-  ]
-}
-
-apis {
-  xmpp-client {
-    configs {
-      # Connect to the first XMPP server
-      xmpp-server-1 {
-        hostname="${FQDN}"
-        domain = "auth.${FQDN}"
-        username = "jvb"
-        password = "${MEET_JVB_PASS}"
-        muc_jids = "JvbBrewery@internal.auth.${FQDN}"
-        muc_nickname = "${MUC_NICK}"
-        disable_certificate_verification = true
-      }
+videobridge {
+  http-servers {
+    public {
+      host = 0.0.0.0
+      port = 9090
+      send-server-version = false
+    }
+    # 8080 is taken by grommunio-web
+    private {
+      port = 8081
+      tls-port = -1
+    }
+  }
+  stats {
+    enabled = true
+    transports = [
+      { type = "muc" }
+    ]
+  }
+  websockets {
+    enabled = true
+    domain = "${FQDN}:443"
+    tls = true
+  }
+  apis.xmpp-client.configs {
+    shard {
+      hostname = "localhost"
+      domain = "auth.${FQDN}"
+      username = "jvb"
+      password = "$MEET_JVB_PASS"
+      muc_jids = "JvbBrewery@internal.auth.${FQDN}"
+      # The muc_nickname must be unique across all jitsi-videobridge instances
+      muc_nickname = "${MUC_NICK}"
+      disable-certificate-verification = true
     }
   }
 }
-
-videobridge {
-  http-servers {
-      public {
-        host = 0.0.0.0
-        port = 9090
-        send-server-version = false
-      }
-  }
-  stats {
-      enabled = true
-  }
-  websockets {
-      enabled = true
-      domain = "${FQDN}:443"
-      tls = true
+ice4j {
+  harvest {
+    mapping {
+      aws.enabled = false
+      stun.addresses = [ "meet-jit-si-turnrelay.jitsi.net:443" ]
+    }
   }
 }
 EOVBAPPCONF
