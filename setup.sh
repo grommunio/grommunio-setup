@@ -543,6 +543,15 @@ systemctl enable "${MEMCACHE_UNIT}" gromox-delivery.service gromox-event.service
   gromox-http.service gromox-imap.service gromox-midb.service gromox-pop3.service \
   gromox-delivery-queue.service gromox-zcore.service grommunio-antispam.service \
   php-fpm.service nginx.service grommunio-admin-api.service saslauthd.service mariadb >>"${LOGFILE}" 2>&1
+ISTORE_UNIT=""
+if systemctl cat gromox-istore.service >/dev/null 2>&1; then
+  if gromox_istore_standalone; then
+    ISTORE_UNIT="gromox-istore.service"
+    systemctl enable gromox-istore.service >>"${LOGFILE}" 2>&1
+  else
+    systemctl disable --now gromox-istore.service >>"${LOGFILE}" 2>&1
+  fi
+fi
 
 progress 20
 writelog "Config stage: start db"
@@ -771,6 +780,10 @@ systemctl restart "${MEMCACHE_UNIT}" nginx.service php-fpm.service gromox-delive
   gromox-event.service gromox-http.service gromox-imap.service gromox-midb.service \
   gromox-pop3.service gromox-delivery-queue.service gromox-zcore.service \
   grommunio-admin-api.service saslauthd.service grommunio-antispam.service >>"${LOGFILE}" 2>&1
+# after gromox-http, which may still hold the port
+if [ -n "${ISTORE_UNIT}" ]; then
+  systemctl restart "${ISTORE_UNIT}" >>"${LOGFILE}" 2>&1
+fi
 
 if [ "$FT_FILES" == "true" ] ; then
   setup_role_files

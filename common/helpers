@@ -89,6 +89,22 @@ getconf_val()
 	sed -n -E "s/^[[:space:]]*${param}[[:space:]]*=[[:space:]]*//p" "${file}" | head -n1
 }
 
+# gromox.cfg:istore_standalone bit 0x1 set (default 3)?
+gromox_istore_standalone()
+{
+	local v
+	v=$(getconf_val /etc/gromox/gromox.cfg istore_standalone)
+	v="${v//[[:space:]]/}"
+	if [[ "${v}" =~ ^0[xX][0-9a-fA-F]+$ ]]; then
+		:
+	elif [[ "${v}" =~ ^[0-9]+$ ]]; then
+		v="10#${v}"
+	else
+		v=3
+	fi
+	(( (v) & 1 ))
+}
+
 randpw()
 {
 	< /dev/urandom tr -dc A-Za-z0-9 | head -c"${1:-16}"; echo;
