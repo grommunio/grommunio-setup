@@ -46,6 +46,9 @@ DNS records and read zone information (``Zone:DNS:Edit`` and
 the existing Certbot renewal timer. DNS-01 does not require opening port 80 or
 stopping nginx for initial certificate issuance.
 
+The standard domain selections can be extended with additional comma-separated
+DNS names. Wildcard names require DNS-01 validation.
+
 .. |shield-agpl| image:: https://img.shields.io/badge/license-AGPL--3.0-green
 .. _shield-agpl: LICENSE.txt
 .. |shield-release| image:: https://shields.io/github/v/tag/grommunio/grommunio-setup

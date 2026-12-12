@@ -475,6 +475,15 @@ Example: ${SSL_EMAIL}" 0 0 "${SSL_EMAIL}" 3>&1 1>&2 2>&3
 
   }
 
+  choose_ssl_letsencrypt_extra_domains(){
+
+    writelog "Dialog: additional Let's Encrypt domains"
+    SSL_ADDITIONAL_DOMAINS=$(dialog --no-mouse --clear --colors --backtitle "grommunio Setup" --title "TLS certificate (Let's Encrypt)" --cr-wrap --inputbox \
+"Enter any additional DNS names to include in the certificate, separated by commas. Leave blank to use only the selected names. Wildcard names require DNS-01 validation." 0 0 "" 3>&1 1>&2 2>&3)
+    dialog_exit $?
+
+  }
+
   RETCMD=1
   if [ "${SSL_INSTALL_TYPE}" = "0" ]; then
     clear
@@ -514,6 +523,14 @@ Example: ${SSL_EMAIL}" 0 0 "${SSL_EMAIL}" 3>&1 1>&2 2>&3
       choose_ssl_letsencrypt
       SSL_DOMAINS=$(sed 's# #,#g' "${TMPF}" | tr '[:upper:]' '[:lower:]')
     done
+
+    choose_ssl_letsencrypt_extra_domains
+    SSL_DOMAINS=$(printf '%s\n' "${SSL_DOMAINS},${SSL_ADDITIONAL_DOMAINS}" |
+      tr '[:upper:]' '[:lower:]' |
+      tr ',' '\n' |
+      sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+      awk 'NF && !seen[$0]++' |
+      paste -sd, -)
 
     SSL_EMAIL=$(set_letsencryptmail)
     while ! [[ ${SSL_EMAIL} =~ ^.*\@.*$ ]] ; do
