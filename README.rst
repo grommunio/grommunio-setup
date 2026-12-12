@@ -34,6 +34,18 @@ back later (its credential/key configuration is preserved under
 Persistent state (including secrets) is stored mode ``0600`` in
 ``/etc/grommunio-common/setup-state.conf``.
 
+Let's Encrypt certificates
+--------------------------
+
+During a fresh setup, Let's Encrypt certificates can be validated either with
+HTTP-01 (inbound port 80) or DNS-01 through Cloudflare. The Cloudflare option
+installs Certbot's DNS plugin and asks for an API token with permission to edit
+DNS records and read zone information (``Zone:DNS:Edit`` and
+``Zone:Zone:Read``) for the selected domain's zone. The token is stored in
+``/etc/letsencrypt/cloudflare.ini`` with root-only permissions and is used by
+the existing Certbot renewal timer. DNS-01 does not require opening port 80 or
+stopping nginx for initial certificate issuance.
+
 .. |shield-agpl| image:: https://img.shields.io/badge/license-AGPL--3.0-green
 .. _shield-agpl: LICENSE.txt
 .. |shield-release| image:: https://shields.io/github/v/tag/grommunio/grommunio-setup
