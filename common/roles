@@ -200,12 +200,14 @@ setup_role_meet()
 {
 	local action
 	action=$(role_action meet)
-	if [ "${action}" = "keep" ]; then
+	# Earlier setup versions never wrote jicofo.conf, leaving meet broken
+	# until grommunio-meet-setup was run; set such an installation up again.
+	if [ "${action}" = "keep" ] && [ -e /etc/jitsi/jicofo/jicofo.conf ]; then
 		systemctl enable prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
 		systemctl start prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
 		return 0
 	fi
-	writelog "Config feature meet: Starting to setup meet."
+	writelog "Config feature meet: Starting to setup meet (${action})."
 	. "${DATADIR}/parts/grommunio-meet.sh"
 	writelog "Config feature meet: Meet setup finished."
 	state_set FT_MEET true

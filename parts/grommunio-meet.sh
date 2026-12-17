@@ -1,4 +1,10 @@
 #!/bin/bash
+#
+# grommunio Meet: prosody, jicofo and jitsi-videobridge for https://FQDN/meet.
+#
+# This yields the same working configuration as grommunio-meet-setup (shipped
+# with the jitsi-meet package), so a meet installed by grommunio-setup works
+# without running that script afterwards. Safe to re-run.
 
 LOGFILE=${LOGFILE:-/var/log/grommunio-setup-meet.log}
 
@@ -14,14 +20,23 @@ fi
 
 # Kept in the 0600 setup state so re-runs reuse them instead of rotating the
 # configs out of sync with the registered prosody accounts.
-[ -n "${MEET_COMPONENT_SECRET}" ] || MEET_COMPONENT_SECRET=$(randpw 32)
 [ -n "${MEET_FOCUS_PASS}" ] || MEET_FOCUS_PASS=$(randpw 32)
 [ -n "${MEET_JVB_PASS}" ] || MEET_JVB_PASS=$(randpw 32)
-state_set MEET_COMPONENT_SECRET "${MEET_COMPONENT_SECRET}"
+# The brewery nickname must be unique per bridge; keep it stable across runs.
+[ -n "${MEET_JVB_NICK}" ] || MEET_JVB_NICK=$(uuidgen)
+# STUN/TURN service announced to clients (XEP-0215); grommunio-meet-setup default.
+[ -n "${MEET_TURN_HOST}" ] || MEET_TURN_HOST="turn.grommun.io"
+[ -n "${MEET_TURN_SECRET}" ] || MEET_TURN_SECRET="c43258756tq0w7894rt6njas98udfznweo87t"
 state_set MEET_FOCUS_PASS "${MEET_FOCUS_PASS}"
 state_set MEET_JVB_PASS "${MEET_JVB_PASS}"
+state_set MEET_JVB_NICK "${MEET_JVB_NICK}"
+state_set MEET_TURN_HOST "${MEET_TURN_HOST}"
+state_set MEET_TURN_SECRET "${MEET_TURN_SECRET}"
 
-MUC_NICK=$(uuidgen)
+MEET_PLUGINS=/usr/share/jitsi/meet/prosody-plugins
+MEET_CERTS=/etc/prosody/certs
+MEET_SSL_BUNDLE="${SSL_BUNDLE_T:-/etc/grommunio-common/ssl/server-bundle.pem}"
+MEET_SSL_KEY="${SSL_KEY_T:-/etc/grommunio-common/ssl/server.key}"
 
 # meet_register USER PASSWORD - prosodyctl register refuses an existing account,
 # so recreate it rather than leave the password out of sync with the configs.
@@ -36,11 +51,51 @@ meet_register()
         prosodyctl register "${user}" "auth.${FQDN}" "${pass}" >>"${LOGFILE}" 2>&1
 }
 
+# meet_have_mod NAME - whether prosody can load mod_NAME (from the jitsi
+# plugins or prosody itself).
+meet_have_mod()
+{
+        local d
+        for d in "${MEET_PLUGINS}" /usr/lib64/prosody/modules /usr/lib/prosody/modules ; do
+                [ -f "${d}/mod_$1.lua" ] && return 0
+        done
+        return 1
+}
+
+# meet_gencert HOST - self-signed certificate for HOST unless one is present.
+meet_gencert()
+{
+        local h="$1"
+        [ -s "${MEET_CERTS}/${h}.crt" ] && [ -s "${MEET_CERTS}/${h}.key" ] && return 0
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=${h}" \
+                -addext "subjectAltName=DNS:${h}" \
+                -keyout "${MEET_CERTS}/${h}.key" -out "${MEET_CERTS}/${h}.crt" >>"${LOGFILE}" 2>&1
+}
+
+# meet_datapath_encode STRING - prosody's internal storage path encoding
+# (util.datamanager: every non-alphanumeric byte becomes %xx).
+meet_datapath_encode()
+{
+        local s="$1" out="" c i
+        for (( i = 0; i < ${#s}; i++ )) ; do
+                c="${s:i:1}"
+                case "${c}" in
+                        [a-zA-Z0-9]) out+="${c}" ;;
+                        *) out+=$(printf '%%%02x' "'${c}") ;;
+                esac
+        done
+        printf '%s' "${out}"
+}
+
 systemctl is-active --quiet prosody && systemctl stop prosody
 systemctl is-active --quiet jitsi-videobridge && systemctl stop jitsi-videobridge
 systemctl is-active --quiet jitsi-jicofo && systemctl stop jitsi-jicofo
 
 zypper install -y jitsi-jicofo jitsi-meet jitsi-meet-branding-grommunio jitsi-videobridge prosody >>"${LOGFILE}" 2>&1
+
+# smacks (XEP-0198) is not available with every prosody; enable it only if present.
+MEET_SMACKS=""
+meet_have_mod smacks && MEET_SMACKS='"smacks"; '
 
 mkdir -p /etc/prosody/conf.d
 cat > /etc/prosody/prosody.cfg.lua <<EOPROSODYMAIN
@@ -65,7 +120,7 @@ modules_enabled = {
         "admin_adhoc";
         "bosh";
         "websocket";
-        "smacks";
+        ${MEET_SMACKS}
         "mam";
         "lastactivity";
         "pubsub";
@@ -92,21 +147,25 @@ Include 'conf.d/*.cfg.lua'
 EOPROSODYMAIN
 
 mkcredfile 0640 prosody "/etc/prosody/conf.d/${FQDN}.cfg.lua"
-cat > /etc/prosody/conf.d/${FQDN}.cfg.lua <<EOPROSODYHOST
-plugin_paths = { "/usr/share/jitsi/meet/prosody-plugins/" }
+cat > "/etc/prosody/conf.d/${FQDN}.cfg.lua" <<EOPROSODYHOST
+-- grommunio meet
+component_admins_as_room_owners = true
+plugin_paths = { "${MEET_PLUGINS}" }
 muc_mapper_domain_base = "${FQDN}";
 
--- configuration with external TURN service with authentication (coturn for example)
---external_service_secret = "averylongturnsecret";
---external_services = {
---     { type = "stun", host = "turn.example.com", port = 3478 },
---     { type = "turn", host = ""turn.example.com, port = 443, transport = "udp", secret = true, ttl = 86400, algorithm = "turn" },
---     { type = "turns", host = "turn.example.com", port = 443, transport = "tcp", secret = true, ttl = 86400, algorithm = "turn" }
---};
+external_service_secret = "${MEET_TURN_SECRET}";
+external_services = {
+     { type = "stun", host = "${MEET_TURN_HOST}", port = 3478 },
+     { type = "turn", host = "${MEET_TURN_HOST}", port = 3478, transport = "udp", secret = true, ttl = 86400, algorithm = "turn" },
+     { type = "turns", host = "${MEET_TURN_HOST}", port = 443, transport = "tcp", secret = true, ttl = 86400, algorithm = "turn" }
+};
 
-cross_domain_bosh = true;
-cross_domain_websocket = true;
+cross_domain_bosh = false;
 consider_bosh_secure = true;
+consider_websocket_secure = true;
+-- prosody serves plain http on :5280 behind nginx, so mod_websocket rejects
+-- the https Origin unless it is allowed explicitly
+cross_domain_websocket = { "https://${FQDN}" };
 
 ssl = {
         protocol = "tlsv1_2+";
@@ -114,121 +173,89 @@ ssl = {
 }
 
 unlimited_jids = { "focus@auth.${FQDN}", "jvb@auth.${FQDN}" }
-
-https_certificate = "/var/lib/prosody/${FQDN}.crt";
-https_key =  "/var/lib/prosody/${FQDN}.key";
+smacks_max_unacked_stanzas = 5;
+smacks_hibernation_time = 60;
+smacks_max_old_sessions = 1;
 
 VirtualHost "${FQDN}"
-        authentication = "anonymous";
-        ssl = {
-                key = "/var/lib/prosody/${FQDN}.key";
-                certificate = "/var/lib/prosody/${FQDN}.crt";
-        }
-        speakerstats_component = "speakerstats.${FQDN}"
-        conference_duration_component = "conferenceduration.${FQDN}"
-        modules_enabled = {
-                "bosh";
-                "smacks";
-                "pubsub";
-                "speakerstats";
-                "external_services";
-                "conference_duration";
-                "muc_lobby_rooms";
-                "muc_breakout_rooms";
-                "av_moderation";
-        }
-        c2s_require_encryption = false;
-        lobby_muc = "lobby.${FQDN}"
-        breakout_rooms_muc = "breakout.${FQDN}"
-        main_muc = "conference.${FQDN}"
-        smacks_max_unacked_stanzas = 5;
-        smacks_hibernation_time = 60;
-        smacks_max_hibernated_sessions = 1;
-        smacks_max_old_sessions = 1;
-
-Component "breakout.${FQDN}" "muc"
-        restrict_room_creation = true
-        storage = "memory"
-        modules_enabled = {
-                "muc_meeting_id";
-                "muc_domain_mapper";
-                "muc_rate_limit";
-        }
-        admins = { "focus@auth.${FQDN}" }
-        muc_room_locking = false
-        muc_room_default_public_jids = true
-
-Component "lobby.${FQDN}" "muc"
-        storage = "memory"
-        restrict_room_creation = true
-        muc_room_locking = false
-        muc_room_default_public_jids = true
-        modules_enabled = {
-                "muc_rate_limit";
-        }
+    authentication = "anonymous"
+    ssl = { key = "${MEET_CERTS}/${FQDN}.key"; certificate = "${MEET_CERTS}/${FQDN}.crt"; }
+    modules_enabled = { "bosh"; "websocket"; "external_services"; ${MEET_SMACKS}"ping"; "conference_duration"; "muc_lobby_rooms"; "muc_breakout_rooms"; }
+    c2s_require_encryption = false
+    lobby_muc = "lobby.${FQDN}"
+    breakout_rooms_muc = "breakout.${FQDN}"
+    main_muc = "conference.${FQDN}"
 
 Component "conference.${FQDN}" "muc"
-        modules_enabled = {
-                "muc_meeting_id";
-                "muc_domain_mapper";
-                "ping";
-        }
-        admins = { "focus@auth.${FQDN}" }
-        muc_room_locking = false;
-        muc_room_default_public_jids = true;
+    restrict_room_creation = true
+    storage = "memory"
+    modules_enabled = { "muc_hide_all"; "muc_meeting_id"; "muc_domain_mapper"; "muc_rate_limit"; "muc_password_whitelist"; }
+    admins = { "focus@auth.${FQDN}" }
+    muc_password_whitelist = { "focus@auth.${FQDN}" }
+    muc_room_locking = false
+    muc_room_default_public_jids = true
+
+Component "breakout.${FQDN}" "muc"
+    restrict_room_creation = true
+    storage = "memory"
+    modules_enabled = { "muc_hide_all"; "muc_meeting_id"; "muc_domain_mapper"; "muc_rate_limit"; }
+    admins = { "focus@auth.${FQDN}" }
+    muc_room_locking = false
+    muc_room_default_public_jids = true
 
 Component "internal.auth.${FQDN}" "muc"
-        modules_enabled = {
-                "ping";
-        }
-        admins = { "focus@auth.${FQDN}", "jvb@auth.${FQDN}", "jigasi@auth.${FQDN}" }
-        muc_room_locking = false;
-        muc_room_default_public_jids = true;
-        muc_room_cache_size = 1000;
+    storage = "memory"
+    modules_enabled = { "muc_hide_all"; "ping"; }
+    admins = { "focus@auth.${FQDN}", "jvb@auth.${FQDN}" }
+    muc_room_locking = false
+    muc_room_default_public_jids = true
 
 VirtualHost "auth.${FQDN}"
-        ssl = {
-                key = "/var/lib/prosody/auth.${FQDN}.key";
-                certificate = "/var/lib/prosody/auth.${FQDN}.crt";
-        }
-        modules_enabled = {
-            "limits_exception";
-        }
-        authentication = "internal_plain";
-
-Component "focus.${FQDN}" "client_proxy"
-       target_address = "focus@auth.${FQDN}";
-
-Component "speakerstats.${FQDN}" "speakerstats_component"
-        muc_component = "conference.${FQDN}";
-
-Component "conferenceduration.${FQDN}" "conference_duration_component"
-        muc_component = "conference.${FQDN}";
-
-Component "avmoderation.${FQDN}" "av_moderation_component"
-        muc_component = "conference.${FQDN}";
-
-
-Component "jitsi-videobridge.${FQDN}"
-        component_secret = "${MEET_COMPONENT_SECRET}";
+    ssl = { key = "${MEET_CERTS}/auth.${FQDN}.key"; certificate = "${MEET_CERTS}/auth.${FQDN}.crt"; }
+    modules_enabled = { "limits_exception"; ${MEET_SMACKS}}
+    authentication = "internal_hashed"
 
 VirtualHost "recorder.${FQDN}"
-        modules_enabled = {
-             "ping";
-        }
-        authentication = "internal_plain"
+    modules_enabled = { ${MEET_SMACKS}}
+    authentication = "internal_hashed"
 
-VirtualHost "guest.${FQDN}"
-        authentication = "anonymous"
-        c2s_require_encryption = false
-        modules_enabled = {
-                "bosh";
-                "pubsub";
-                "speakerstats";
-                "external_services";
-                "conference_duration";
-        }
+Component "focus.${FQDN}" "client_proxy"
+    target_address = "focus@auth.${FQDN}"
+Component "speakerstats.${FQDN}" "speakerstats_component"
+    muc_component = "conference.${FQDN}"
+Component "endconference.${FQDN}" "end_conference"
+    muc_component = "conference.${FQDN}"
+Component "avmoderation.${FQDN}" "av_moderation_component"
+    muc_component = "conference.${FQDN}"
+Component "lobby.${FQDN}" "muc"
+    storage = "memory"
+    restrict_room_creation = true
+    muc_room_locking = false
+    muc_room_default_public_jids = true
+    modules_enabled = { "muc_hide_all"; "muc_rate_limit"; }
+Component "metadata.${FQDN}" "room_metadata_component"
+    muc_component = "conference.${FQDN}"
+    breakout_rooms_component = "breakout.${FQDN}"
 EOPROSODYHOST
+
+# The jitsi plugins require lua-cjson, which Leap does not ship: back cjson and
+# cjson.safe with prosody's util.json unless a real cjson module is installed.
+MEET_LUAVER=$(sed -n '1s/^#!.*lua\([0-9][0-9.]*\).*/\1/p' /usr/bin/prosody 2>/dev/null)
+[ -n "${MEET_LUAVER}" ] || MEET_LUAVER=5.1
+if [ ! -e "/usr/lib64/lua/${MEET_LUAVER}/cjson.so" ] && [ ! -e "/usr/lib/lua/${MEET_LUAVER}/cjson.so" ] ; then
+        mkdir -p "/usr/share/lua/${MEET_LUAVER}/cjson"
+        cat > "/usr/share/lua/${MEET_LUAVER}/cjson.lua" <<'EOCJSON'
+local json=require"util.json"
+return {encode=json.encode,decode=json.decode}
+EOCJSON
+        cat > "/usr/share/lua/${MEET_LUAVER}/cjson/safe.lua" <<'EOCJSON'
+local json=require"util.json"
+local M={}
+function M.encode(...) local ok,r=pcall(json.encode,...) if ok then return r end return nil,r end
+function M.decode(s) local ok,r=pcall(json.decode,s) if ok then return r end return nil,r end
+return M
+EOCJSON
+fi
 
 cat > /srv/jitsi-meet/config.js <<EOCONFIGJS
 var config = {
@@ -265,28 +292,34 @@ var config = {
 };
 EOCONFIGJS
 
-mkcredfile 0640 jitsi /etc/jitsi/jicofo/jitsi-jicofo.conf
-cat > /etc/jitsi/jicofo/jitsi-jicofo.conf <<EOJICOFOCONF
-JICOFO_HOST=localhost
-JICOFO_HOSTNAME=${FQDN}
-JICOFO_AUTH_DOMAIN=auth.${FQDN}
-JICOFO_AUTH_USER=focus
-JICOFO_AUTH_PASSWORD=${MEET_FOCUS_PASS}
-JICOFO_OPTS=""
-JAVA_SYS_PROPS="-Xmx3072m\
- -Dnet.java.sip.communicator.SC_HOME_DIR_LOCATION=/etc/jitsi\
- -Dnet.java.sip.communicator.SC_HOME_DIR_NAME=jicofo\
- -Dnet.java.sip.communicator.SC_LOG_DIR_LOCATION=/var/log/jitsi-jicofo\
- -Djava.util.logging.config.file=/etc/jitsi/jicofo/logging.properties"
+# jicofo.sh only reads /etc/jitsi/jicofo/jicofo.conf (and refuses to start
+# without it); the unit takes JAVA_SYS_PROPS from /etc/jitsi/jicofo/config.
+mkcredfile 0640 jitsi /etc/jitsi/jicofo/jicofo.conf
+cat > /etc/jitsi/jicofo/jicofo.conf <<EOJICOFOCONF
+jicofo {
+  xmpp {
+    client {
+      client-proxy = "focus.${FQDN}"
+      xmpp-domain = "${FQDN}"
+      domain = "auth.${FQDN}"
+      username = "focus"
+      password = "${MEET_FOCUS_PASS}"
+      disable-certificate-verification = true
+    }
+  }
+  bridge {
+    brewery-jid = "JvbBrewery@internal.auth.${FQDN}"
+  }
+}
 EOJICOFOCONF
 
-cat > /etc/jitsi/jicofo/sip-communicator.properties <<EOJICOFOSIP
-org.jitsi.jicofo.BRIDGE_MUC=JvbBrewery@internal.auth.${FQDN}
-org.jitsi.jicofo.SHORT_ID=55555
-org.jitsi.jicofo.ALWAYS_TRUST_MODE_ENABLED=true
-EOJICOFOSIP
+install -d -m 0750 /var/log/jitsi
+cat > /etc/jitsi/jicofo/config <<EOJICOFOENV
+JAVA_SYS_PROPS="-Dnet.java.sip.communicator.SC_LOG_DIR_LOCATION=/var/log/jitsi -Dnet.java.sip.communicator.SC_HOME_DIR_LOCATION=/etc/jitsi -Dnet.java.sip.communicator.SC_HOME_DIR_NAME=jicofo"
+EOJICOFOENV
 
-mkcredfile 0640 jvb,jitsi /etc/jitsi/videobridge/jvb.conf
+# jvb and jicofo run with Group=jitsi; their own user groups are not active.
+mkcredfile 0640 jitsi /etc/jitsi/videobridge/jvb.conf
 cat > /etc/jitsi/videobridge/jvb.conf <<EOVBAPPCONF
 videobridge {
   http-servers {
@@ -317,11 +350,12 @@ videobridge {
       hostname = "localhost"
       domain = "auth.${FQDN}"
       username = "jvb"
-      password = "$MEET_JVB_PASS"
+      password = "${MEET_JVB_PASS}"
       muc_jids = "JvbBrewery@internal.auth.${FQDN}"
       # The muc_nickname must be unique across all jitsi-videobridge instances
-      muc_nickname = "${MUC_NICK}"
-      disable-certificate-verification = true
+      muc_nickname = "${MEET_JVB_NICK}"
+      # MucClientConfiguration only upper-cases the keys: use underscores
+      disable_certificate_verification = true
     }
   }
 }
@@ -335,29 +369,65 @@ ice4j {
 }
 EOVBAPPCONF
 
-# Generate the prosody certificates only if they are not already present, so
-# re-running does not rotate certs and break already-connected clients.
-if [ ! -e "/var/lib/prosody/${FQDN}.crt" ]; then
-  rm -rf /var/lib/prosody/*
-  for i in auth avmoderation breakout conference conferenceduration focus guest internal.auth jitsi-videobridge lobby recorder speakerstats; do
-    echo | prosodyctl cert generate $i.${FQDN} >>"${LOGFILE}" 2>&1
-  done
-  echo | prosodyctl cert generate ${FQDN} >>"${LOGFILE}" 2>&1
+# jvb.sh passes no -Dconfig.file and the unit has no EnvironmentFile, so
+# without this drop-in jvb ignores jvb.conf: it runs on built-in defaults
+# (private http server on :8080) and never joins the brewery. Skip (and clean
+# up) once jvb.sh loads jvb.conf by itself.
+MEET_JVB_DROPIN=/etc/systemd/system/jitsi-videobridge.service.d/10-grommunio-config.conf
+if grep -qs -- '-Dconfig.file=' /usr/share/jitsi/videobridge/jvb.sh ; then
+        rm -f "${MEET_JVB_DROPIN}"
+else
+        mkdir -p "${MEET_JVB_DROPIN%/*}"
+        printf '[Service]\nEnvironment=JAVA_SYS_PROPS=-Dconfig.file=/etc/jitsi/videobridge/jvb.conf\n' >"${MEET_JVB_DROPIN}"
 fi
 
-ln -sf /var/lib/prosody/auth.${FQDN}.crt /etc/pki/trust/anchors/auth.${FQDN}.crt
-update-ca-certificates --fresh
+# Prosody certificates: the server certificate for FQDN when available,
+# self-signed ones otherwise; existing self-signed ones are kept.
+install -d -m 0750 -o root -g prosody "${MEET_CERTS}"
+MEET_SELFSIGNED="auth.${FQDN} recorder.${FQDN}"
+if [ -s "${MEET_SSL_BUNDLE}" ] && [ -s "${MEET_SSL_KEY}" ] ; then
+        cp -fL "${MEET_SSL_BUNDLE}" "${MEET_CERTS}/${FQDN}.crt"
+        cp -fL "${MEET_SSL_KEY}" "${MEET_CERTS}/${FQDN}.key"
+else
+        MEET_SELFSIGNED="${FQDN} ${MEET_SELFSIGNED}"
+fi
+for h in ${MEET_SELFSIGNED} ; do
+        meet_gencert "${h}"
+done
+chgrp prosody "${MEET_CERTS}"/*.crt "${MEET_CERTS}"/*.key 2>/dev/null
+chmod 0644 "${MEET_CERTS}"/*.crt 2>/dev/null
+chmod 0640 "${MEET_CERTS}"/*.key 2>/dev/null
+# Trust the self-signed ones for jicofo/jvb; drop the link earlier versions
+# made to a certificate under /var/lib/prosody.
+[ -L "/etc/pki/trust/anchors/auth.${FQDN}.crt" ] && rm -f "/etc/pki/trust/anchors/auth.${FQDN}.crt"
+for h in ${MEET_SELFSIGNED} ; do
+        [ -f "${MEET_CERTS}/${h}.crt" ] && cp -f "${MEET_CERTS}/${h}.crt" "/etc/pki/trust/anchors/prosody-${h}.crt"
+done
+update-ca-certificates >>"${LOGFILE}" 2>&1
+
 meet_register focus "${MEET_FOCUS_PASS}"
 meet_register jvb "${MEET_JVB_PASS}"
-prosodyctl mod_roster_command subscribe focus.${FQDN} focus@auth.${FQDN}
 
-firewall-cmd --add-port=10000/udp --zone=public --permanent
-firewall-cmd --reload
+# client_proxy needs focus' presence: subscribe focus.FQDN in focus' roster.
+# Written directly as prosodyctl mod_roster_command does not work on all
+# prosody versions.
+MEET_HOSTDIR="/var/lib/prosody/$(meet_datapath_encode "auth.${FQDN}")"
+install -d -o prosody -g prosody -m 0750 "${MEET_HOSTDIR}" "${MEET_HOSTDIR}/roster"
+cat > "${MEET_HOSTDIR}/roster/focus.dat" <<EOROSTER
+return {
+	[false] = { ["pending"] = {}; ["version"] = 2; };
+	["focus.${FQDN}"] = { ["groups"] = {}; ["subscription"] = "from"; };
+};
+EOROSTER
+chown prosody:prosody "${MEET_HOSTDIR}/roster/focus.dat"
+chmod 0640 "${MEET_HOSTDIR}/roster/focus.dat"
 
-systemctl start prosody >>"${LOGFILE}" 2>&1
-systemctl start jitsi-videobridge >>"${LOGFILE}" 2>&1
-systemctl start jitsi-jicofo >>"${LOGFILE}" 2>&1
-systemctl enable prosody >>"${LOGFILE}" 2>&1
-systemctl enable jitsi-videobridge >>"${LOGFILE}" 2>&1
-systemctl enable jitsi-jicofo >>"${LOGFILE}" 2>&1
+firewall-cmd --add-port=10000/udp --zone=public --permanent >>"${LOGFILE}" 2>&1
+firewall-cmd --reload >>"${LOGFILE}" 2>&1
 
+prosodyctl check config >>"${LOGFILE}" 2>&1
+systemctl daemon-reload >>"${LOGFILE}" 2>&1
+systemctl enable prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
+systemctl restart prosody >>"${LOGFILE}" 2>&1
+systemctl restart jitsi-videobridge >>"${LOGFILE}" 2>&1
+systemctl restart jitsi-jicofo >>"${LOGFILE}" 2>&1

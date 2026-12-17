@@ -866,14 +866,15 @@ harden_credential_files()
   hardenfile 0640 grochat /etc/grommunio-chat/config.json
   hardenfile 0640 prosody "/etc/prosody/conf.d/${FQDN}.cfg.lua"
   # jicofo and jvb run with Group=jitsi; their own user groups are not active
-  hardenfile 0640 jitsi /etc/jitsi/jicofo/jitsi-jicofo.conf
+  hardenfile 0640 jitsi /etc/jitsi/jicofo/jitsi-jicofo.conf \
+                        /etc/jitsi/jicofo/jicofo.conf
   hardenfile 0640 jitsi /etc/jitsi/videobridge/jvb.conf
   hardenfile 0640 groarchive /etc/grommunio-archive/config-site.php \
                              /etc/grommunio-archive/grommunio-archive.conf \
                              /etc/grommunio-archive/grommunio-archive.key
   hardenfile 0640 sphinx /etc/sphinx/sphinx.conf
 }
-JVB_CONF_GROUP=$(stat -c %G /etc/jitsi/videobridge/application.conf 2>/dev/null)
+JVB_CONF_GROUP=$(stat -c %G /etc/jitsi/videobridge/jvb.conf 2>/dev/null)
 harden_credential_files
 
 # Services restarted above may have given up on a file that was only made
