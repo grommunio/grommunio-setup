@@ -32,6 +32,12 @@ state_set MEET_JVB_PASS "${MEET_JVB_PASS}"
 state_set MEET_JVB_NICK "${MEET_JVB_NICK}"
 state_set MEET_TURN_HOST "${MEET_TURN_HOST}"
 state_set MEET_TURN_SECRET "${MEET_TURN_SECRET}"
+# grommunio-meet-setup keeps its own copy of these secrets; hand it ours so
+# that running it afterwards does not register accounts with passwords that
+# jvb.conf and jicofo.conf do not have.
+mkdir -p /etc/jitsi
+( umask 077; printf 'FOCUS_PASS=%s\nJVB_PASS=%s\nJVB_NICK=%s\n' \
+        "${MEET_FOCUS_PASS}" "${MEET_JVB_PASS}" "${MEET_JVB_NICK}" > /etc/jitsi/.meet-secrets )
 
 MEET_PLUGINS=/usr/share/jitsi/meet/prosody-plugins
 MEET_CERTS=/etc/prosody/certs
@@ -317,6 +323,11 @@ install -d -m 0750 /var/log/jitsi
 cat > /etc/jitsi/jicofo/config <<EOJICOFOENV
 JAVA_SYS_PROPS="-Dnet.java.sip.communicator.SC_LOG_DIR_LOCATION=/var/log/jitsi -Dnet.java.sip.communicator.SC_HOME_DIR_LOCATION=/etc/jitsi -Dnet.java.sip.communicator.SC_HOME_DIR_NAME=jicofo"
 EOJICOFOENV
+# Newer packages read jitsi-jicofo.conf instead and ship its content as
+# .example; this also replaces the shell-style file earlier versions wrote.
+if [ -f /etc/jitsi/jicofo/jitsi-jicofo.conf.example ] ; then
+        cat /etc/jitsi/jicofo/jitsi-jicofo.conf.example > /etc/jitsi/jicofo/jitsi-jicofo.conf
+fi
 
 # jvb and jicofo run with Group=jitsi; their own user groups are not active.
 mkcredfile 0640 jitsi /etc/jitsi/videobridge/jvb.conf
@@ -368,6 +379,12 @@ ice4j {
   }
 }
 EOVBAPPCONF
+
+# Newer jvb.sh prefer application.conf, which earlier versions of this setup
+# wrote; move it aside so the stale file cannot shadow jvb.conf.
+if [ -f /etc/jitsi/videobridge/application.conf ] ; then
+        mv -f /etc/jitsi/videobridge/application.conf /etc/jitsi/videobridge/application.conf.old
+fi
 
 # jvb.sh passes no -Dconfig.file and the unit has no EnvironmentFile, so
 # without this drop-in jvb ignores jvb.conf: it runs on built-in defaults
