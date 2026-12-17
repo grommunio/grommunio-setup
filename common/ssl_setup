@@ -71,36 +71,68 @@ owncert()
 
 letsencrypt()
 {
+	local certbot_status certbot_command cloudflare_credentials
+	local -a certbot_packages
+
+	certbot_packages=(python3-certbot python3-certbot-nginx nginx)
+	if [ "${SSL_LE_CHALLENGE}" = "cloudflare" ]; then
+		certbot_packages+=(python3-certbot-dns-cloudflare)
+	fi
+
 	progress 0
-	zypper install -y python3-certbot python3-certbot-nginx nginx >>"${LOGFILE}" 2>&1
+	zypper install -y "${certbot_packages[@]}" >>"${LOGFILE}" 2>&1
 	progress 60
 	{
-		firewall-cmd --add-port=80/tcp --zone=public --permanent
+		if [ "${SSL_LE_CHALLENGE}" = "http" ]; then
+			firewall-cmd --add-port=80/tcp --zone=public --permanent
+		fi
 		firewall-cmd --add-service=https --zone=public --permanent
 		firewall-cmd --reload
 	} >>"${LOGFILE}" 2>&1
 
-	[ -e "/etc/nginx/conf.d/grommunio.conf" ] && mv "/etc/nginx/conf.d/grommunio.conf" "/etc/nginx/conf.d/grommunio.conf.grommunio-setup"
-
-	systemctl stop nginx >>"${LOGFILE}" 2>&1
 	progress 75
-	certbot certonly -n --standalone --agree-tos \
-		--preferred-challenges http \
-		--cert-name="${FQDN}" \
-		-d "${SSL_DOMAINS}" \
-		-m "${SSL_EMAIL}" >>"${LOGFILE}" 2>&1
+	if [ "${SSL_LE_CHALLENGE}" = "http" ]; then
+		[ -e "/etc/nginx/conf.d/grommunio.conf" ] && mv "/etc/nginx/conf.d/grommunio.conf" "/etc/nginx/conf.d/grommunio.conf.grommunio-setup"
+		systemctl stop nginx >>"${LOGFILE}" 2>&1
+		certbot certonly -n --standalone --agree-tos \
+			--preferred-challenges http \
+			--cert-name="${FQDN}" \
+			-d "${SSL_DOMAINS}" \
+			-m "${SSL_EMAIL}" >>"${LOGFILE}" 2>&1
+		certbot_status=$?
+		certbot_command="certbot certonly -n --standalone --agree-tos --preferred-challenges http --cert-name=\"${FQDN}\" -d \"${SSL_DOMAINS}\" -m \"${SSL_EMAIL}\""
+	else
+		cloudflare_credentials="/etc/letsencrypt/cloudflare.ini"
+		install -d -m 0700 /etc/letsencrypt
+		install -m 0600 /dev/null "${cloudflare_credentials}"
+		printf 'dns_cloudflare_api_token = %s\n' "${SSL_CF_TOKEN}" >>"${cloudflare_credentials}"
+		unset SSL_CF_TOKEN
 
-	if [ "$?" != "0" ]; then
+		certbot certonly -n --agree-tos \
+			--authenticator dns-cloudflare \
+			--dns-cloudflare-credentials "${cloudflare_credentials}" \
+			--dns-cloudflare-propagation-seconds 30 \
+			--preferred-challenges dns \
+			--cert-name="${FQDN}" \
+			-d "${SSL_DOMAINS}" \
+			-m "${SSL_EMAIL}" >>"${LOGFILE}" 2>&1
+		certbot_status=$?
+		certbot_command="certbot certonly -n --agree-tos --authenticator dns-cloudflare --dns-cloudflare-credentials ${cloudflare_credentials} --dns-cloudflare-propagation-seconds 30 --preferred-challenges dns --cert-name=\"${FQDN}\" -d \"${SSL_DOMAINS}\" -m \"${SSL_EMAIL}\""
+	fi
+
+	if [ "${certbot_status}" != "0" ]; then
 		dialog --no-mouse --colors --cr-wrap --clear --backtitle "grommunio Setup" \
 		       --title "TLS certificate (Let's Encrypt)" \
 		       --yes-label "OK" --no-label "Exit" --defaultno \
-		       --yesno "It seems the Let's Encrypt certificate could not be generated correctly. Verify the generation of the certificate under /var/log/letsencrypt and re-run.\nThe command used to generate the certificates:\n\ncertbot certonly -n --standalone --agree-tos --preferred-challenges http --cert-name=\"${FQDN}\" -d \"${SSL_DOMAINS}\" -m \"${SSL_EMAIL}\"\n\nAlternatively, re-run grommunio-setup to run through the process again." 0 0
+		       --yesno "It seems the Let's Encrypt certificate could not be generated correctly. Verify the generation of the certificate under /var/log/letsencrypt and re-run.\nThe command used to generate the certificates:\n\n${certbot_command}\n\nAlternatively, re-run grommunio-setup to run through the process again." 0 0
 		dialog_exit $?
 	fi
 
 	progress 95
 
-	[ -e "/etc/nginx/conf.d/grommunio.conf.grommunio-setup" ] && mv "/etc/nginx/conf.d/grommunio.conf.grommunio-setup" "/etc/nginx/conf.d/grommunio.conf"
+	if [ "${SSL_LE_CHALLENGE}" = "http" ]; then
+		[ -e "/etc/nginx/conf.d/grommunio.conf.grommunio-setup" ] && mv "/etc/nginx/conf.d/grommunio.conf.grommunio-setup" "/etc/nginx/conf.d/grommunio.conf"
+	fi
 
 	cat "/etc/letsencrypt/live/${FQDN}/fullchain.pem" > "${SSL_BUNDLE_T}"
 	cp -f "/etc/letsencrypt/live/${FQDN}/privkey.pem" "${SSL_KEY_T}"

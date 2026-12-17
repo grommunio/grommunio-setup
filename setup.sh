@@ -423,6 +423,28 @@ Example: ${SSL_EMAIL}" 0 0 "${SSL_EMAIL}" 3>&1 1>&2 2>&3
 
   }
 
+  choose_ssl_letsencrypt_challenge(){
+
+    writelog "Dialog: Let's Encrypt challenge type"
+    SSL_LE_CHALLENGE=$(dialog --no-mouse --colors --backtitle "grommunio Setup" --title "TLS certificate (Let's Encrypt)" \
+                              --menu "Choose how Let's Encrypt should verify the selected domains." 0 0 0 \
+                              "http" "HTTP-01 (requires inbound port 80)" \
+                              "cloudflare" "DNS-01 (Cloudflare API token; no inbound port required)" 3>&1 1>&2 2>&3)
+    dialog_exit $?
+
+  }
+
+  set_cloudflare_api_token(){
+
+    dialog --no-mouse --colors --insecure --backtitle "grommunio Setup" --title "TLS certificate (Cloudflare)" --ok-label "Submit" \
+           --passwordform "Enter a Cloudflare API token with Zone:DNS:Edit and Zone:Zone:Read permissions, restricted to the zone containing the selected domains. The token is stored in a root-only file for certificate renewal. Input is masked; asterisks show characters entered." 0 0 0 \
+           "API token:" 1 1 "" 1 17 40 0 2>"${TMPF}"
+    dialog_exit $?
+    SSL_CF_TOKEN=$(sed -n '1{p;q}' "${TMPF}")
+    : >"${TMPF}"
+
+  }
+
   choose_ssl_letsencrypt(){
 
     writelog "Dialog: Let's Encrypt domains"
@@ -449,6 +471,15 @@ Example: ${SSL_EMAIL}" 0 0 "${SSL_EMAIL}" 3>&1 1>&2 2>&3
                "mail.${DOMAIN}"         "optional"    off 2>"${TMPF}"
       fi
     fi
+    dialog_exit $?
+
+  }
+
+  choose_ssl_letsencrypt_extra_domains(){
+
+    writelog "Dialog: additional Let's Encrypt domains"
+    SSL_ADDITIONAL_DOMAINS=$(dialog --no-mouse --clear --colors --backtitle "grommunio Setup" --title "TLS certificate (Let's Encrypt)" --cr-wrap --inputbox \
+"Enter any additional DNS names to include in the certificate, separated by commas. Leave blank to use only the selected names. Wildcard names require DNS-01 validation." 0 0 "" 3>&1 1>&2 2>&3)
     dialog_exit $?
 
   }
@@ -493,12 +524,28 @@ Example: ${SSL_EMAIL}" 0 0 "${SSL_EMAIL}" 3>&1 1>&2 2>&3
       SSL_DOMAINS=$(sed 's# #,#g' "${TMPF}" | tr '[:upper:]' '[:lower:]')
     done
 
+    choose_ssl_letsencrypt_extra_domains
+    SSL_DOMAINS=$(printf '%s\n' "${SSL_DOMAINS},${SSL_ADDITIONAL_DOMAINS}" |
+      tr '[:upper:]' '[:lower:]' |
+      tr ',' '\n' |
+      sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+      awk 'NF && !seen[$0]++' |
+      paste -sd, -)
+
     SSL_EMAIL=$(set_letsencryptmail)
     while ! [[ ${SSL_EMAIL} =~ ^.*\@.*$ ]] ; do
       dialog --no-mouse --clear --colors --backtitle "grommunio Setup" --title "TLS certificate (Let's Encrypt)" --msgbox "The provided email address is invalid. Enter a valid email address." 0 0
       SSL_EMAIL=$(set_letsencryptmail)
       dialog_exit $?
     done
+    choose_ssl_letsencrypt_challenge
+    if [ "${SSL_LE_CHALLENGE}" = "cloudflare" ]; then
+      set_cloudflare_api_token
+      while [ -z "${SSL_CF_TOKEN}" ]; do
+        dialog --no-mouse --clear --colors --backtitle "grommunio Setup" --title "TLS certificate (Cloudflare)" --msgbox "The Cloudflare API token cannot be empty." 0 0
+        set_cloudflare_api_token
+      done
+    fi
     letsencrypt
     writelog "TLS configuration: Let's Encrypt ${SSL_EMAIL}"
   fi
