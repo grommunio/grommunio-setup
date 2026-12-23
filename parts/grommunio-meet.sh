@@ -41,6 +41,7 @@ mkdir -p /etc/jitsi
 
 MEET_PLUGINS=/usr/share/jitsi/meet/prosody-plugins
 MEET_CERTS=/etc/prosody/certs
+MEET_NGINX_CONF=/etc/grommunio-common/nginx/locations.d/grommunio-meet.conf
 MEET_SSL_BUNDLE="${SSL_BUNDLE_T:-/etc/grommunio-common/ssl/server-bundle.pem}"
 MEET_SSL_KEY="${SSL_KEY_T:-/etc/grommunio-common/ssl/server.key}"
 
@@ -263,7 +264,16 @@ return M
 EOCJSON
 fi
 
-cat > /srv/jitsi-meet/config.js <<EOCONFIGJS
+# jitsi-meet 11509 only ships examples of these
+MEET_CONFIG_JS=/srv/jitsi-meet/config.js
+MEET_NGINX_TMPL=/usr/share/jitsi/templates/meet/nginx-locations-grommunio-meet.conf.esh
+if [ -f "${MEET_NGINX_TMPL}" ] && [ -d /etc/jitsi/meet ] ; then
+        MEET_CONFIG_JS="/etc/jitsi/meet/${FQDN}-config.js"
+        esh -o "${MEET_NGINX_CONF}" "${MEET_NGINX_TMPL}" \
+                fqdn="${FQDN}" config_js_in_etc=true >>"${LOGFILE}" 2>&1
+fi
+
+cat > "${MEET_CONFIG_JS}" <<EOCONFIGJS
 var config = {
     hosts: {
         domain: '${FQDN}',
@@ -448,3 +458,4 @@ systemctl enable prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
 systemctl restart prosody >>"${LOGFILE}" 2>&1
 systemctl restart jitsi-videobridge >>"${LOGFILE}" 2>&1
 systemctl restart jitsi-jicofo >>"${LOGFILE}" 2>&1
+nginx -t >>"${LOGFILE}" 2>&1 && systemctl try-reload-or-restart nginx >>"${LOGFILE}" 2>&1
