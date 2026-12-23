@@ -201,8 +201,11 @@ setup_role_meet()
 	local action
 	action=$(role_action meet)
 	# Earlier setup versions never wrote jicofo.conf, leaving meet broken
-	# until grommunio-meet-setup was run; set such an installation up again.
-	if [ "${action}" = "keep" ] && [ -e /etc/jitsi/jicofo/jicofo.conf ]; then
+	# until grommunio-meet-setup was run, or left out the nginx locations;
+	# set such an installation up again.
+	if [ "${action}" = "keep" ] && [ -e /etc/jitsi/jicofo/jicofo.conf ] && \
+	   { [ -e /etc/grommunio-common/nginx/locations.d/grommunio-meet.conf ] || \
+	     [ -e /usr/share/grommunio-common/nginx/locations.d/grommunio-meet.conf ]; }; then
 		systemctl enable prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
 		systemctl start prosody jitsi-videobridge jitsi-jicofo >>"${LOGFILE}" 2>&1
 		return 0
