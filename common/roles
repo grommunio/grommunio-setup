@@ -622,7 +622,7 @@ archive_listener_loopback()
 # stays in place because transport_maps refers to it.
 archive_transport()
 {
-	local map=/etc/postfix/transport rest
+	local map=/etc/postfix/transport rest cur
 	[ -n "$1" ] || grep -qs '^archive@' "${map}" || return 0
 	rest=$(grep -avs '^archive@' "${map}")
 	{
@@ -630,6 +630,12 @@ archive_transport()
 		[ -z "$1" ] || echo "archive@${FQDN} $1"
 	} > "${map}"
 	postmap "${map}" >>"${LOGFILE}" 2>&1
+	# no longer preset by the postfix package
+	cur=$(postconf -h transport_maps 2>/dev/null)
+	case "${cur}" in
+		*:"${map}"|*:"${map}"[,[:space:]]*) ;;
+		*) postconf -e "transport_maps=$(postconf -h default_database_type):${map}${cur:+, ${cur}}" ;;
+	esac
 }
 
 # Wire postfix to bcc all mail into the archiver, on top of the shared core

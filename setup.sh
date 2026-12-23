@@ -722,6 +722,7 @@ postconf -e \
   virtual_transport="smtp:[::1]:24" \
   relayhost="${RELAYHOST}" \
   inet_interfaces=all \
+  inet_protocols=all \
   smtpd_helo_restrictions=permit_mynetworks,permit_sasl_authenticated,reject_invalid_hostname,reject_non_fqdn_hostname \
   smtpd_sender_restrictions=reject_non_fqdn_sender,permit_sasl_authenticated,permit_mynetworks \
   smtpd_recipient_restrictions="${CORE_RCPT_RESTRICTIONS}" \
@@ -742,6 +743,10 @@ postconf -e \
   milter_default_action=accept \
   smtp_tls_security_level=may \
   milter_protocol=6
+# unlimited, unless set by the admin
+for p in message_size_limit mailbox_size_limit ; do
+  [ -n "$(postconf -n "$p" 2>/dev/null)" ] || postconf -e "$p=0"
+done
 postconf -M tlsmgr/unix="tlsmgr unix - - n 1000? 1 tlsmgr"
 postconf -M submission/inet="submission inet n - n - - smtpd"
 postconf -P submission/inet/syslog_name="postfix/submission"
